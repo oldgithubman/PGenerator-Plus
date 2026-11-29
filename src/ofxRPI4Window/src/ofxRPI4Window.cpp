@@ -1788,7 +1788,7 @@ void ofxRPI4Window::rgb2ycbcr_shader()
 	)";
 	if (!shader.setup(settings))
 		throw std::runtime_error("PGenerator colour shader failed to link");
-	for (const char *name : {"source_codes", "source_normalizer", "is_image"}) {
+	for (const char *name : {"source_codes", "source_normalizer", "is_image", "is_text"}) {
 		if (shader.getUniformLocation(name) < 0) {
 			ofLogError("PGenerator") << "Colour shader missing required uniform: " << name;
 			throw std::runtime_error("PGenerator colour shader input missing");

@@ -171,7 +171,7 @@ checks = 0
 for backend in ("ofxRPI4Window", "ofxRPI4Window-pi5"):
     path = root / "src" / backend / "src/ofxRPI4Window.cpp"
     current_program = program(path, "rgb2ycbcr_shader")
-    for name in ("source_codes", "source_normalizer", "is_image"):
+    for name in ("source_codes", "source_normalizer", "is_image", "is_text"):
         assert glGetUniformLocation(current_program, name.encode()) >= 0
     for bits in (8, 10, 12):
         target(bits)
@@ -221,6 +221,41 @@ for backend in ("ofxRPI4Window", "ofxRPI4Window-pi5"):
         # Keep the existing sampler precision; texture conversion may differ
         # by one output code. Solid integer inputs above have zero tolerance.
         assert all(abs(a-b) <= 1 + surface_tolerance for a, b in zip(actual, expected)), (backend, bits, "image", actual, expected)
+        # Text masking: a glyph-atlas texel below the 0.5 coverage threshold
+        # must be discarded so the framebuffer keeps the background code, and
+        # a covered texel must write the exact solid code (no blending).
+        # alpha=128 sits exactly on the threshold and must be kept.
+        uniform("is_image", 0)
+        uniform("color_format", 2)
+        uniform("coeffs_num", 0.2126, 0.7152, 0.0722, floating=True)
+        uniform("coeffs_div", 1.8556, 1.5748, 0.5, floating=True)
+        uniform("scalar1", 224 << (bits - 8))
+        uniform("scalar2", 219 << (bits - 8))
+        uniform("offset", 128 << (bits - 8))
+        uniform("source_normalizer", maximum)
+        mid = 128 << (bits - 8)
+        bg, solid = mid // 4, 15 * maximum // 16
+        for alpha, kept in ((0, False), (127, False), (128, True), (255, True)):
+            glBindTexture(0x0DE1, input_tex)
+            glTexImage2D(0x0DE1, 0, 0x8058, 1, 1, 0, 0x1908, 0x1401,
+                         (C.c_ubyte * 4)(0, 0, 0, alpha))
+            uniform("is_text", 1)
+            uniform("source_codes", solid, solid, solid)
+            value = C.c_float(C.c_float(bg / maximum).value * 255).value / 255
+            glClearColor(value, value, value, 1)
+            glClear(0x4000)
+            if kept:
+                # The kept path quantises the solid code through the surface
+                # float; compare against the same round trip, with the 12-bit
+                # half-float spacing error allowed, never a byte collapse.
+                solid_f = C.c_float(C.c_float(solid / maximum).value * 255).value / 255
+                expected = (math.floor(max(0, min(1, solid_f)) * maximum + 0.5), mid, mid)
+            else:
+                expected = (bg, bg, bg)
+            actual = read(bits)
+            assert all(abs(a - b) <= surface_tolerance for pixel in actual for a, b in zip(pixel, expected)), (backend, bits, "text", alpha, actual, expected)
+            checks += 1
+        uniform("is_text", 0)
         for code in range(maximum + 1):
             value = C.c_float(C.c_float(code / maximum).value * 255).value / 255
             glClearColor(value, value, value, 1)
